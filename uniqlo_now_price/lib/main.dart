@@ -111,12 +111,17 @@ class _ProductPageState extends State<ProductPage> {
   void _showProducts(Map<String, dynamic> data, String status) {
     if (!mounted) return;
     final items = (data['items'] as List).map((e) => Product.fromJson(e)).toList();
+    final requestedAt = DateTime.tryParse(data['requestedAt'] as String? ?? '');
+    final requestedAtKst = requestedAt?.toUtc().add(const Duration(hours: 9));
+    final basis = requestedAtKst == null
+        ? '${data['date']} 기준'
+        : '${requestedAtKst.toIso8601String().substring(0, 16).replaceFirst('T', ' ')} 조회 (한국 시간)';
     setState(() {
       _items = items;
       if (!items.any((p) => p.tag == _selectedTag && _matches(p))) {
         _selectedTag = null;
       }
-      _info = '${data['date']} 기준 · ${data['count']}개';
+      _info = '$basis · ${data['count']}개';
       _dataStatus = status;
     });
   }

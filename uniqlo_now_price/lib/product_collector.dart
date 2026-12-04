@@ -412,6 +412,8 @@ Future<Map<String, dynamic>> collect(
   JsonLoader getJson, {
   void Function(String)? onWarning,
 }) async {
+  final requestedAt = DateTime.now().toUtc();
+  final requestedAtKst = requestedAt.add(const Duration(hours: 9));
   void warn(String message) => onWarning?.call(message);
   final byId = <String, Map<String, dynamic>>{};
   final krRaw = <String, Map<String, dynamic>>{}; // 한국 목록 원본 (GU 매칭 시 색상 비교용)
@@ -477,11 +479,10 @@ Future<Map<String, dynamic>> collect(
       p['jpUrl'] = m.url;
     }
   }
-  final now = DateTime.now().toUtc();
-  final kst = now.add(const Duration(hours: 9));
   return {
-    'fetchedAt': now.toIso8601String(),
-    'date': kst.toIso8601String().substring(0, 10),
+    'requestedAt': requestedAt.toIso8601String(),
+    'fetchedAt': DateTime.now().toUtc().toIso8601String(),
+    'date': requestedAtKst.toIso8601String().substring(0, 10),
     'count': byId.length,
     'items': byId.values.toList(),
   };
