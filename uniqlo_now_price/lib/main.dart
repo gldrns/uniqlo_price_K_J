@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
-// 데이터 주소. 기본값은 로컬 Dart 서버 (server/server.dart).
-// Cloudflare Pages 정적 배포 시: --dart-define=DATA_URL=products.json
+import 'product_collector.dart';
+
+// 배포된 웹에서는 같은 주소의 Worker를 통해 최신 데이터를 수집한다.
+const liveData = bool.fromEnvironment('LIVE_DATA');
 const serverUrl = String.fromEnvironment(
   'DATA_URL',
   defaultValue: 'http://localhost:8080/products',
@@ -61,10 +63,18 @@ class _ProductPageState extends State<ProductPage> {
   List<Product> _items = [];
   String? _selectedTag; // null = 전체
   final _searchCtrl = TextEditingController();
+  final _client = http.Client();
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    if (liveData) _load();
+  }
+
+  @override
   void dispose() {
+    _client.close();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -81,28 +91,74 @@ class _ProductPageState extends State<ProductPage> {
         (p.jpName != null && _norm(p.jpName!).contains(q));
   }
   String? _info;
+  String? _dataStatus;
   String? _error;
   bool _loading = false;
 
+  Future<Map<String, dynamic>> _getJson(Uri uri) async {
+    final res = await _client.get(uri).timeout(const Duration(seconds: 25));
+    if (res.statusCode != 200) throw Exception('서버 응답 ${res.statusCode}');
+    return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> _getUpstreamJson(String url) {
+    final uri = Uri.base.resolve('/api/uniqlo').replace(
+      queryParameters: {'url': url},
+    );
+    return _getJson(uri);
+  }
+
+  void _showProducts(Map<String, dynamic> data, String status) {
+    if (!mounted) return;
+    final items = (data['items'] as List).map((e) => Product.fromJson(e)).toList();
+    setState(() {
+      _items = items;
+      if (!items.any((p) => p.tag == _selectedTag && _matches(p))) {
+        _selectedTag = null;
+      }
+      _info = '${data['date']} 기준 · ${data['count']}개';
+      _dataStatus = status;
+    });
+  }
+
   Future<void> _load({bool refresh = false}) async {
+    if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await http.get(Uri.parse(refresh ? '$serverUrl?refresh=1' : serverUrl));
-      if (res.statusCode != 200) throw Exception('서버 응답 ${res.statusCode}');
-      final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      setState(() {
-        _items = (data['items'] as List).map((e) => Product.fromJson(e)).toList();
-        _selectedTag = null;
-        _info = '${data['date']} 기준 · ${data['count']}개'
-            '${data['fromCache'] == true ? ' (저장된 데이터)' : ' (새로 업데이트)'}';
-      });
-    } catch (e) {
-      setState(() => _error = '불러오기 실패: $e\n서버(dart run server/server.dart)가 켜져 있는지 확인해줘.');
+      if (liveData) {
+        var partial = false;
+        final data = await collect(_getUpstreamJson, onWarning: (_) => partial = true);
+        _showProducts(data, partial ? '일부 가격 조회 실패' : '새로 업데이트');
+      } else {
+        final uri = Uri.parse(serverUrl);
+        final data = await _getJson(refresh
+            ? uri.replace(queryParameters: {...uri.queryParameters, 'refresh': '1'})
+            : uri);
+        _showProducts(data, data['fromCache'] == true ? '저장된 데이터' : '새로 업데이트');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (liveData && _info == null) {
+        try {
+          final backup = await _getJson(Uri.base.resolve('products.json'));
+          _showProducts(backup, '저장된 데이터');
+        } catch (_) {
+          // 저장된 데이터도 없으면 조회 버튼을 눌러 다시 시도할 수 있다.
+        }
+      }
+      if (mounted) {
+        setState(() {
+          if (liveData && _info != null) _dataStatus = '저장된 데이터';
+          _error = liveData
+              ? '최신 가격을 불러오지 못했어요. 잠시 후 다시 조회해 주세요.'
+              : '로컬 서버(dart run server/server.dart)가 켜져 있는지 확인해 주세요.';
+        });
+      }
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -143,7 +199,8 @@ class _ProductPageState extends State<ProductPage> {
                   label: const Text('조회'),
                 ),
                 const SizedBox(width: 12),
-                if (_info != null) Expanded(child: Text(_info!, style: Theme.of(context).textTheme.bodySmall)),
+                if (_info != null)
+                  Expanded(child: Text('$_info ($_dataStatus)', style: Theme.of(context).textTheme.bodySmall)),
               ],
             ),
           ),
