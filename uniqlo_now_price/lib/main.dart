@@ -52,6 +52,12 @@ class Product {
   final List<String> saleTypes, saleText;
 }
 
+class _PriceRequestFailure implements Exception {
+  const _PriceRequestFailure(this.statusCode);
+
+  final int statusCode;
+}
+
 class ProductPage extends StatefulWidget {
   const ProductPage({super.key});
 
@@ -97,7 +103,7 @@ class _ProductPageState extends State<ProductPage> {
 
   Future<Map<String, dynamic>> _getJson(Uri uri) async {
     final res = await _client.get(uri).timeout(const Duration(seconds: 25));
-    if (res.statusCode != 200) throw Exception('서버 응답 ${res.statusCode}');
+    if (res.statusCode != 200) throw _PriceRequestFailure(res.statusCode);
     return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
   }
 
@@ -144,8 +150,9 @@ class _ProductPageState extends State<ProductPage> {
             : uri);
         _showProducts(data, data['fromCache'] == true ? '저장된 데이터' : '새로 업데이트');
       }
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
+      final status = error is _PriceRequestFailure ? ' (HTTP ${error.statusCode})' : '';
       if (liveData && _info == null) {
         try {
           final backup = await _getJson(Uri.base.resolve('products.json'));
@@ -158,7 +165,7 @@ class _ProductPageState extends State<ProductPage> {
         setState(() {
           if (liveData && _info != null) _dataStatus = '저장된 데이터';
           _error = liveData
-              ? '최신 가격을 불러오지 못했어요. 잠시 후 다시 조회해 주세요.'
+              ? '최신 가격을 불러오지 못했어요$status. 잠시 후 다시 조회해 주세요.'
               : '로컬 서버(dart run server/server.dart)가 켜져 있는지 확인해 주세요.';
         });
       }

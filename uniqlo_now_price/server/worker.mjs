@@ -66,16 +66,29 @@ export default {
     try {
       const upstream = await fetch(target, {
         headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
-        redirect: 'error',
+        // Do not follow redirects. Workers supports manual mode on our compatibility date.
+        redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(20000),
       });
+      if (upstream.status >= 300 && upstream.status < 400) {
+        await upstream.body?.cancel();
+        return errorResponse(502, 'Product API redirected');
+      }
       if (!upstream.ok) {
         await upstream.body?.cancel();
         return errorResponse(upstream.status, 'Product API returned an error');
       }
+      const contentType = upstream.headers.get('Content-Type') ?? '';
+      if (/^(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType)) {
+        await upstream.body?.cancel();
+        return errorResponse(502, 'Product API returned a non-JSON response');
+      }
       return new Response(upstream.body, { status: upstream.status, headers: jsonHeaders });
-    } catch {
+    } catch (error) {
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        return errorResponse(504, 'Product API request timed out');
+      }
       return errorResponse(502, 'Product API unavailable');
     }
   },
